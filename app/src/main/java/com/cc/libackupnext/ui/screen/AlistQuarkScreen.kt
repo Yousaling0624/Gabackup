@@ -50,6 +50,14 @@ import kotlinx.coroutines.delay
 /** 夸克网盘网页版首页；登录后 `__pus` / `__puus` 会写在它的域下。 */
 private const val QUARK_HOME = "https://pan.quark.cn/"
 
+/**
+ * 夸克会按 UA 把手机端访问重定向到「下载 App」宣传页（h5.sm.cn），
+ * 网页版登录入口只在桌面 UA 下渲染。这里固定伪装成桌面 Chrome。
+ */
+private const val DESKTOP_USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
 /** 快速登录的进展。Cookie 只在这条协程里短暂存在，不进状态、不打日志。 */
 private sealed interface QuarkLoginPhase {
 
@@ -166,7 +174,7 @@ fun AlistQuarkScreen(
 
             when (val current = phase) {
                 QuarkLoginPhase.Waiting -> HintBanner(
-                    text = "在下方页面登录夸克网盘，登录成功后会自动添加存储并返回"
+                    text = "在下方页面点「登录」，可用手机号或扫码登录，成功后会自动添加存储并返回"
                 )
 
                 QuarkLoginPhase.Working -> {
@@ -207,11 +215,9 @@ fun AlistQuarkScreen(
                             // 只做登录，不需要读本地文件
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false
-                            // WebView 默认 UA 带 "; wv"，部分登录页会直接拒绝；
-                            // 去掉这两个标记，其余保持 Chrome 原样
-                            settings.userAgentString = settings.userAgentString
-                                ?.replace("; wv", "")
-                                ?.replace("Version/4.0 ", "")
+                            // 必须用桌面 UA：手机 UA 会被夸克重定向到下载页，
+                            // 页面里没有登录入口
+                            settings.userAgentString = DESKTOP_USER_AGENT
 
                             val cookies = CookieManager.getInstance()
                             cookies.setAcceptCookie(true)
