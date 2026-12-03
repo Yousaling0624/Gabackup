@@ -95,6 +95,15 @@ jobs:
       - name: 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v4
 
+      # 没配正式签名 secrets 时回退到 debug 签名。把这把 key 缓存下来，
+      # 后续正式版才能覆盖安装。正式发包通过 workflow_dispatch 在 test 分支跑，
+      # 缓存作用域固定在 test，不会因为每次 tag 不同而取不到。
+      - name: 复用 debug 签名密钥
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-release-v1
+
       - name: 计算版本号
         id: ver
         run: |
@@ -153,16 +162,20 @@ jobs:
               --out "$OUT" "$IN"
             echo "signed=release" >> "$GITHUB_OUTPUT"
           else
-            # 没配 secrets 时回退到一次性的 debug 签名：保证 APK 可安装，
-            # 但不能覆盖安装正式签名的旧版本（需要先卸载）。
-            keytool -genkeypair \
-              -keystore /tmp/debug.keystore \
-              -storepass android -keypass android \
-              -alias androiddebugkey \
-              -dname "CN=Android Debug,O=Android,C=US" \
-              -keyalg RSA -keysize 2048 -validity 10000 > /dev/null 2>&1
+            # 没配 secrets 时回退到 debug 签名：保证 APK 可安装。
+            # keystore 放在缓存目录里，后续版本复用同一把 key。
+            DEBUG_KEYSTORE="$HOME/.android/debug.keystore"
+            if [ ! -f "$DEBUG_KEYSTORE" ]; then
+              mkdir -p "$HOME/.android"
+              keytool -genkeypair \
+                -keystore "$DEBUG_KEYSTORE" \
+                -storepass android -keypass android \
+                -alias androiddebugkey \
+                -dname "CN=Android Debug,O=Android,C=US" \
+                -keyalg RSA -keysize 2048 -validity 10000 > /dev/null 2>&1
+            fi
             "$APKSIGNER" sign \
-              --ks /tmp/debug.keystore \
+              --ks "$DEBUG_KEYSTORE" \
               --ks-pass "pass:android" \
               --key-pass "pass:android" \
               --ks-key-alias androiddebugkey \
