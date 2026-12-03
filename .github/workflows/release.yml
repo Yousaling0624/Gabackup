@@ -280,6 +280,8 @@ jobs:
         with:
           # 手动触发时用计算出来的版本号建 tag，tag 触发时用原 tag
           tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', steps.ver.outputs.version) || github.ref_name }}
+          # 手动触发时 GitHub 默认把新 tag 打在默认分支上，必须显式指向本次构建的提交
+          target_commitish: ${{ github.sha }}
           name: LiBackupNext v${{ steps.ver.outputs.version }}
           body_path: release-body.md
           files: |
