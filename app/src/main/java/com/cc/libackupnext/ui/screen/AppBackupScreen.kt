@@ -978,21 +978,13 @@ private fun openDirectory(context: Context, path: String) {
         return
     }
 
-    // 先试 tree URI（文件管理器「打开目录」的标准形式，兼容性最好），
-    // 再退回 document URI —— 不同 ROM 的文件管理器认的形式不一样。
-    val candidates = listOf(
-        DocumentsContract.buildTreeDocumentUri("com.android.externalstorage.documents", docId),
-        DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
-    )
-
-    for (uri in candidates) {
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (intent.resolveActivity(context.packageManager) == null) continue
-        if (runCatching { context.startActivity(intent) }.isSuccess) return
+    // 只用 document URI：系统「文件」认这个形式能直接落到目录。tree 形式只对别的文件管理器
+    val uri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+    if (runCatching { context.startActivity(intent) }.isSuccess) return
 
     AppLog.toastOnMain("没有能打开文件夹的应用")
 }
