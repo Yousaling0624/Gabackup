@@ -285,7 +285,11 @@ internal fun installApks(apks: List<File>, userId: Int): Result<Int> {
 
     return runCatching {
         // pm 系列失败时退出码也可能是 0，成败一律看输出里的关键字
-        val createOutput = runShellChecked("pm install-create -r -d --user $userId", "创建安装会话失败")
+        val createOutput = runShellChecked(
+            // 以用户的名义发起安装，HyperOS4 会在重启后将非用户安装的应用删除
+            "pm install-create -r -d --user $userId --install-reason 4",
+            "创建安装会话失败"
+        )
         val session = INSTALL_SESSION_ID.find(createOutput)?.groupValues?.get(1)
             ?: throw IllegalStateException("会话 id 缺失：$createOutput")
 
