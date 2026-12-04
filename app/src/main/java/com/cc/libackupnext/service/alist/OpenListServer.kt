@@ -161,6 +161,7 @@ internal class OpenListServer(
         // 已有一个在跑：可能还停在 Starting（上一个 start 还没走完），直接按运行中处理
         process?.takeIf { it.isAlive }?.let {
             if (_state.value !is AlistState.Running) _state.value = AlistState.Running(PORT)
+            ensureWebDavManage()
             return@withContext Result.success(Unit)
         }
 
@@ -185,6 +186,7 @@ internal class OpenListServer(
             process?.takeIf { it.isAlive }?.let {
                 // 下载内核期间可能已经有另一条 start 把它拉起来了
                 if (_state.value !is AlistState.Running) _state.value = AlistState.Running(PORT)
+                ensureWebDavManage()
                 return@withLock Result.success(Unit)
             }
 
@@ -249,6 +251,7 @@ internal class OpenListServer(
 
                 watchExit(started, sink)
                 _state.value = AlistState.Running(PORT)
+                ensureWebDavManage()
                 AppLog.i(TAG, "内置 AList 已启动：$webUiUrl")
                 Result.success(Unit)
             } catch (t: Throwable) {
@@ -292,6 +295,17 @@ internal class OpenListServer(
             WebDavProtocol.FIELD_PASS to password
         )
     )
+
+    /**
+     * 默认 admin 只有 WebDAV 读权限：本地 rclone 写入时会收到上游 403，
+     * 再以 500 返回给 rustic，界面只会显示「无法连接到远程服务器」。
+     * 启动成功后补上写权限；失败只记日志，不影响只读使用。
+     */
+    private suspend fun ensureWebDavManage() {
+        OpenListAdminApi(webUiUrl, password).ensureWebDavManage().onFailure {
+            AppLog.w(TAG, "补齐 AList WebDAV 写权限失败：${it.message}")
+        }
+    }
 
     /** config.json 每次启动都重写：地址 / 端口是我们必须掌控的，其它字段原样保留。 */
     private fun writeConfig(dir: File) {
