@@ -82,9 +82,9 @@ jobs:
       - name: 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v4
 
-      # 没配正式签名 secrets 时回退到 debug 签名。把这把 key 缓存下来，
-      # 后续正式版才能覆盖安装。正式发包通过 workflow_dispatch 在 test 分支跑，
-      # 缓存作用域固定在 test，不会因为每次 tag 不同而取不到。
+      # 没配签名 secrets 时回退到 debug 签名。把这把 key 缓存下来，
+      # 后续正式版才能覆盖安装。正式发包通过 workflow_dispatch 在 master 分支跑，
+      # 缓存作用域固定在 master，不会因为每次 tag 不同而取不到。
       - name: 复用 debug 签名密钥
         uses: actions/cache@v4
         with:
