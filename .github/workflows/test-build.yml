@@ -122,6 +122,13 @@ jobs:
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "版本 $NAME（versionCode=$CODE）"
 
+      # assembleDebug 不编译 src/test：单测源码有错也发现不了。
+      # 放在打包前跑，测试不过就不发测试包。
+      - name: 单元测试
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
       - name: 打包 debug（arm64 + x86_64）
         run: |
           chmod +x gradlew
