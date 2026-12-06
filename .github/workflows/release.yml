@@ -82,6 +82,15 @@ jobs:
       - name: 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v4
 
+      # 没配正式签名 secrets 时回退到 debug 签名。把这把 key 缓存下来，
+      # 后续正式版才能覆盖安装。正式发包通过 workflow_dispatch 在 test 分支跑，
+      # 缓存作用域固定在 test，不会因为每次 tag 不同而取不到。
+      - name: 复用 debug 签名密钥
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-release-v1
+
       - name: 计算版本号
         id: ver
         run: |
@@ -128,24 +137,41 @@ jobs:
           VERSION="${{ steps.ver.outputs.version }}"
           IN=app/build/outputs/apk/release/app-release-unsigned.apk
           OUT="LiBackupNext-${VERSION}.apk"
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
 
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > /tmp/release.keystore
-            APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
             "$APKSIGNER" sign \
               --ks /tmp/release.keystore \
               --ks-pass "pass:$KEYSTORE_PASSWORD" \
               --key-pass "pass:$KEY_PASSWORD" \
               --ks-key-alias "$KEY_ALIAS" \
               --out "$OUT" "$IN"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "signed=release" >> "$GITHUB_OUTPUT"
           else
-            # 没配 secrets 也能出包，只是装不上（Android 要求签名）
-            cp "$IN" "$OUT"
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::未配置签名 secrets，产物是未签名 APK"
+            # 没配 secrets 时回退到 debug 签名：保证 APK 可安装。
+            # keystore 放在缓存目录里，后续版本复用同一把 key。
+            DEBUG_KEYSTORE="$HOME/.android/debug.keystore"
+            if [ ! -f "$DEBUG_KEYSTORE" ]; then
+              mkdir -p "$HOME/.android"
+              keytool -genkeypair \
+                -keystore "$DEBUG_KEYSTORE" \
+                -storepass android -keypass android \
+                -alias androiddebugkey \
+                -dname "CN=Android Debug,O=Android,C=US" \
+                -keyalg RSA -keysize 2048 -validity 10000 > /dev/null 2>&1
+            fi
+            "$APKSIGNER" sign \
+              --ks "$DEBUG_KEYSTORE" \
+              --ks-pass "pass:android" \
+              --key-pass "pass:android" \
+              --ks-key-alias androiddebugkey \
+              --out "$OUT" "$IN"
+            echo "signed=debug" >> "$GITHUB_OUTPUT"
+            echo "::warning::未配置签名 secrets，产物使用 debug 签名（可安装，不能覆盖正式签名的旧版本）"
           fi
 
+          "$APKSIGNER" verify --print-certs "$OUT"
           sha256sum "$OUT" | tee "$OUT.sha256"
           ls -lh "$OUT"
 
@@ -194,6 +220,12 @@ jobs:
           done <<< "$LOG"
 
           {
+            if [ "${{ steps.sign.outputs.signed }}" = "release" ]; then
+              echo "> 正式签名，可直接覆盖安装旧版本。"
+            else
+              echo "> 仓库未配置签名 secrets，本次 APK 使用 debug 签名：可以安装，但不能覆盖正式签名的旧版本，需要先卸载。"
+            fi
+            echo
             echo "## 变更"
             echo
             COUNT=0
@@ -235,6 +267,8 @@ jobs:
         with:
           # 手动触发时用计算出来的版本号建 tag，tag 触发时用原 tag
           tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', steps.ver.outputs.version) || github.ref_name }}
+          # 手动触发时 GitHub 默认把新 tag 打在默认分支上，必须显式指向本次构建的提交
+          target_commitish: ${{ github.sha }}
           name: LiBackupNext v${{ steps.ver.outputs.version }}
           body_path: release-body.md
           files: |

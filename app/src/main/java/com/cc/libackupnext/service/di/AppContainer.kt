@@ -101,7 +101,7 @@ class AppContainer(private val app: Application) {
     val device: DeviceGateway by lazy { RootDeviceGateway() }
 
     /** 仓库生命周期（初始化 / 切换 / 编辑）。 */
-    val admin: RepoAdmin by lazy { RusticAdminGateway(session, repoPrefs) }
+    val admin: RepoAdmin by lazy { RusticAdminGateway(session, repoPrefs, alist) }
 
     /** 操作进度模型（纯逻辑，无 IO，无状态）。 */
     val planner: OperationPlanner get() = DefaultOperationPlanner

@@ -23,6 +23,19 @@ private const val QUARK_DRIVER = "Quark"
 private const val DEFAULT_QUARK_MOUNT = "/quark"
 
 /**
+ * OpenList 用户权限位：WebDAV 管理（创建 / 上传 / 删除）是第 9 位。
+ *
+ * 默认 admin 只有 WebDAV 读取（bit 8），本地 `rclone serve restic` 写入时会收到
+ * 上游 403、再以 500 返回给 rustic，界面最终只看到「无法连接到远程服务器」。
+ * 内置 AList 的用途就是备份（必须写），所以启动后要把这一位补上。
+ */
+internal const val PERMISSION_WEBDAV_MANAGE = 1 shl 9
+
+/** 补齐 WebDAV 管理权限，保留用户已有的其它权限位。 */
+internal fun permissionWithWebDavManage(permission: Int): Int =
+    permission or PERMISSION_WEBDAV_MANAGE
+
+/**
  * OpenList 管理 API 的最小客户端，只连本机 127.0.0.1。
  *
  * 快速登录只做两件事：拿到 admin token，然后把夸克 Cookie 写进一个 Quark 存储。
@@ -49,6 +62,8 @@ internal class OpenListAdminApi(
             QuarkAuth.validate(cookie)
             val token = login()
             val storages = listStorages(token)
+            // 先补写权限：建完存储马上就会用它做备份，别等用户初始化仓库时才失败
+            ensureWebDavManage(token)
             val existing = storages.firstOrNull { it.mountPath == DEFAULT_QUARK_MOUNT && it.driver == QUARK_DRIVER }
                 ?: storages.firstOrNull { it.driver == QUARK_DRIVER }
             if (existing != null) {
@@ -57,6 +72,45 @@ internal class OpenListAdminApi(
                 createQuark(token, storages, cookie)
             }
         }
+    }
+
+    /**
+     * 确保 admin 有 WebDAV 管理权限（默认只有读）。
+     *
+     * 服务启动后由 [OpenListServer] 调用；用户也可能在网页里改过权限，
+     * 所以这里每次都按当前值重新取一次，已经有这一位就什么都不做。
+     */
+    suspend fun ensureWebDavManage(): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching { ensureWebDavManage(login()) }.map { }
+    }
+
+    private fun ensureWebDavManage(token: String) {
+        val user = currentUser(token)
+        val permission = user.int("permission")
+            ?: throw ApiException("读取 AList 用户权限失败")
+        val next = permissionWithWebDavManage(permission)
+        if (next == permission) return
+
+        // 更新接口会整条覆盖用户记录（密码 / OTP 为空时才保留原值），
+        // 所以把 /api/me 读到的字段原样带回去，只改 permission。
+        val payload = JsonObject(user + ("permission" to JsonPrimitive(next)))
+        post("api/admin/user/update", token, payload)
+
+        // 接口返回成功不代表权限真的落库：重新登录后回读一次。更新会清掉
+        // authn / pwd_ts，旧 token 未必还能用，重新登录最稳。
+        val after = currentUser(login()).int("permission")
+            ?: throw ApiException("读取 AList 用户权限失败")
+        if ((after and PERMISSION_WEBDAV_MANAGE) == 0) {
+            throw ApiException("AList 没有接受 WebDAV 写权限设置")
+        }
+    }
+
+    /** 读当前登录用户；id 是更新接口的必填字段，顺便在这里挡住异常响应。 */
+    private fun currentUser(token: String): JsonObject {
+        val data = get("api/me", token)["data"] as? JsonObject
+            ?: throw ApiException("读取 AList 用户信息失败")
+        if (data.int("id") == null) throw ApiException("读取 AList 用户 ID 失败")
+        return data
     }
 
     private fun login(): String {

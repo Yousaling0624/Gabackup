@@ -90,6 +90,15 @@ interface AlistGateway {
     /** 确保服务可用（需要时先下载内核，已经运行则直接成功）。 */
     suspend fun ensureStarted(): Result<Unit>
 
+    /**
+     * 确保内置 AList 的 admin 具备 WebDAV 写权限（建库 / 写入前调用）。
+     *
+     * 默认 admin 只有 WebDAV 读权限：测试连接能过，但建库的 MKCOL / 写入会收到
+     * 上游 403，经 rclone / rustic 变成「无法连接到远程服务器」。权限补不上时
+     * 返回失败并带原因，让调用方把真正的问题显示出来。
+     */
+    suspend fun ensureWebDavWriteAccess(): Result<Unit>
+
     /** 只确保内核已下载并打好执行标签（不启动服务）。 */
     suspend fun ensureInstalled(): Result<Unit>
 

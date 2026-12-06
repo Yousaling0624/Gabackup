@@ -33,7 +33,8 @@ interface RepoAdmin {
     /**
      * 初始化 / 切换远程仓库：位置和后端选项由实现从 [RemoteRepo] 派生。
      *
-     * 非本地协议先测连接，失败直接返回、不落盘。
+     * 非本地协议先测连接，失败直接返回、不落盘。指向内置 AList 的仓库会先补齐
+     * WebDAV 写权限（默认 admin 只有读权限，建库会收到上游 403）。
      */
     suspend fun initRemoteRepository(
         repo: RemoteRepo,
