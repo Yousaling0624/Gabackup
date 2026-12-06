@@ -85,18 +85,32 @@ internal class OpenListAdminApi(
     }
 
     private fun ensureWebDavManage(token: String) {
-        val me = get("api/me", token)["data"] as? JsonObject
-            ?: throw ApiException("读取 AList 用户信息失败")
-        if (me.int("id") == null) throw ApiException("读取 AList 用户 ID 失败")
-        val permission = me.int("permission")
+        val user = currentUser(token)
+        val permission = user.int("permission")
             ?: throw ApiException("读取 AList 用户权限失败")
         val next = permissionWithWebDavManage(permission)
         if (next == permission) return
 
         // 更新接口会整条覆盖用户记录（密码 / OTP 为空时才保留原值），
         // 所以把 /api/me 读到的字段原样带回去，只改 permission。
-        val payload = JsonObject(me + ("permission" to JsonPrimitive(next)))
+        val payload = JsonObject(user + ("permission" to JsonPrimitive(next)))
         post("api/admin/user/update", token, payload)
+
+        // 接口返回成功不代表权限真的落库：重新登录后回读一次。更新会清掉
+        // authn / pwd_ts，旧 token 未必还能用，重新登录最稳。
+        val after = currentUser(login()).int("permission")
+            ?: throw ApiException("读取 AList 用户权限失败")
+        if ((after and PERMISSION_WEBDAV_MANAGE) == 0) {
+            throw ApiException("AList 没有接受 WebDAV 写权限设置")
+        }
+    }
+
+    /** 读当前登录用户；id 是更新接口的必填字段，顺便在这里挡住异常响应。 */
+    private fun currentUser(token: String): JsonObject {
+        val data = get("api/me", token)["data"] as? JsonObject
+            ?: throw ApiException("读取 AList 用户信息失败")
+        if (data.int("id") == null) throw ApiException("读取 AList 用户 ID 失败")
+        return data
     }
 
     private fun login(): String {

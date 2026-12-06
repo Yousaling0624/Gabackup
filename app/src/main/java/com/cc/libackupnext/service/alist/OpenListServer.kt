@@ -135,6 +135,21 @@ internal class OpenListServer(
 
     override suspend fun ensureStarted(): Result<Unit> = start()
 
+    override suspend fun ensureWebDavWriteAccess(): Result<Unit> {
+        start().getOrElse { return Result.failure(it) }
+        return OpenListAdminApi(webUiUrl, password).ensureWebDavManage().fold(
+            onSuccess = { Result.success(Unit) },
+            onFailure = { cause ->
+                Result.failure(
+                    IllegalStateException(
+                        "内置 AList 写权限配置失败：${cause.message ?: "未知错误"}",
+                        cause
+                    )
+                )
+            }
+        )
+    }
+
     override suspend fun ensureInstalled(): Result<Unit> {
         val result = installer.ensureInstalled().map { }
         // 用户本来就开着服务（开关 = 用户意图）：下载完顺手拉起来，不用再拨一次开关
@@ -297,15 +312,14 @@ internal class OpenListServer(
     )
 
     /**
-     * 默认 admin 只有 WebDAV 读权限：本地 rclone 写入时会收到上游 403，
-     * 再以 500 返回给 rustic，界面只会显示「无法连接到远程服务器」。
-     * 启动成功后补上写权限；失败只记日志，不影响只读使用。
+     * 启动成功后尽力补上 WebDAV 写权限；失败只记日志，不影响只读使用。
+     * 真正要写仓库的调用方（建库 / 写入）走 [ensureWebDavWriteAccess]，
+     * 那里会拿到失败原因，而不是让后续操作报成「无法连接到远程服务器」。
      */
-    private suspend fun ensureWebDavManage() {
+    private suspend fun ensureWebDavManage(): Result<Unit> =
         OpenListAdminApi(webUiUrl, password).ensureWebDavManage().onFailure {
             AppLog.w(TAG, "补齐 AList WebDAV 写权限失败：${it.message}")
         }
-    }
 
     /** config.json 每次启动都重写：地址 / 端口是我们必须掌控的，其它字段原样保留。 */
     private fun writeConfig(dir: File) {

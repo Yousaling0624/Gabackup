@@ -6,6 +6,8 @@ import com.cc.libackupnext.data.RemoteRepo
 import com.cc.libackupnext.data.SavedRepo
 import com.cc.libackupnext.data.json.RepoLayoutRequest
 import com.cc.libackupnext.data.json.RepoLayoutResponse
+import com.cc.libackupnext.data.protocol.FIELD_HOST
+import com.cc.libackupnext.data.protocol.WebDavProtocol
 import com.cc.libackupnext.service.json.parseJson
 import com.cc.libackupnext.service.json.toJsonText
 import com.cc.libackupnext.service.rclone.RcloneClient
@@ -15,6 +17,7 @@ import com.cc.libackupnext.service.gateway.RusticSession.Companion.TAG
 import com.cc.libackupnext.util.AppLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.net.URI
 
 /**
  * 仓库生命周期：初始化、切换、编辑、凭据失效。
@@ -24,6 +27,7 @@ import kotlinx.coroutines.withContext
 internal class RusticAdminGateway(
     private val session: RusticSession,
     private val repoPrefs: RepoPrefs,
+    private val alist: AlistGateway,
 ) : RepoAdmin {
 
     override fun invalidateCredentials() {
@@ -79,8 +83,13 @@ internal class RusticAdminGateway(
                 onSuccess = {
                     AppLog.finishOperation(op, "initRepo", path, startedAt, "ok ${layout.state}")
                 },
-                onFailure = {
-                    AppLog.finishOperation(op, "initRepo", path, startedAt, "failed: ${it.message}")
+                onFailure = { error ->
+                    // 界面只显示归类后的中文；原始 HTTP / rclone 错误进日志，方便定位
+                    val detail = (error as? BackendFailureException)?.detail
+                    val suffix = detail?.takeIf { it.isNotBlank() }?.let { " | $it" }.orEmpty()
+                    AppLog.finishOperation(
+                        op, "initRepo", path, startedAt, "failed: ${error.message}$suffix"
+                    )
                 }
             )
             result
@@ -197,6 +206,12 @@ internal class RusticAdminGateway(
         switching: Boolean
     ): Result<Unit> {
         if (!repo.protocol.isLocal) {
+            // 内置 AList 的 WebDAV 默认只有读权限：测试连接只列目录会成功，
+            // 建库的 MKCOL / 写入才收到上游 403，最后只剩「无法连接到远程服务器」。
+            // 在测连 / 建库之前把写权限补齐并确认，失败原因直接交给界面。
+            if (isBuiltInAlistWebDav(repo, alist.webDavUrl)) {
+                alist.ensureWebDavWriteAccess().getOrElse { return Result.failure(it) }
+            }
             testConnection(repo).getOrElse { return Result.failure(it) }
         }
         val options = remoteOptions(repo).getOrElse { return Result.failure(it) }
@@ -234,4 +249,30 @@ internal class RusticAdminGateway(
             }
         }
     }
+}
+
+/**
+ * 仓库是不是指向内置 AList 的 WebDAV。
+ *
+ * 表单允许不写 scheme，先补 http 再比 host / port；路径带不带末尾斜杠、
+ * 甚至直接写到 `/dav` 之下，都算同一个服务。其它协议 / 地址不参与。
+ */
+internal fun isBuiltInAlistWebDav(repo: RemoteRepo, webDavUrl: String): Boolean {
+    if (repo.protocolKey != WebDavProtocol.key) return false
+    val expected = runCatching { URI(webDavUrl) }.getOrNull() ?: return false
+    val raw = repo[FIELD_HOST].trim()
+    if (raw.isEmpty()) return false
+    val actual = runCatching {
+        URI(if (raw.contains("://")) raw else "http://$raw")
+    }.getOrNull() ?: return false
+    val host = actual.host ?: return false
+    val expectedHost = expected.host ?: return false
+    return host.equals(expectedHost, ignoreCase = true) && portOf(actual) == portOf(expected)
+}
+
+/** URI 没写端口时按 scheme 的默认端口算。 */
+private fun portOf(uri: URI): Int = when {
+    uri.port != -1 -> uri.port
+    uri.scheme.equals("https", ignoreCase = true) -> 443
+    else -> 80
 }
