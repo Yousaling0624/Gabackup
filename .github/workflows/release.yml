@@ -116,6 +116,16 @@ jobs:
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "版本 $VERSION（versionCode=$CODE）"
 
+      # assembleRelease 不编译 src/test：测试源码有错也发现不了。放在打包前跑，
+      # 测试不过就不发正式版。testDebugUnitTest 会触发 preBuild → buildNative，
+      # 先按正式包的 arm64 编好，后面的 assembleRelease 直接复用。
+      - name: 单元测试
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest \
+            -PnativeAbis=arm64-v8a \
+            --no-daemon --stacktrace
+
       - name: 打包 release
         run: |
           chmod +x gradlew
