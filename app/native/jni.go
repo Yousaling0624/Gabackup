@@ -69,6 +69,23 @@ func setLogDir(dir string) {
 	logDirMu.Lock()
 	logDir = dir
 	logDirMu.Unlock()
+	// 远程能力已经初始化过（日志目录后设）时补一次配置；首次启动由 ensureRclone 负责。
+	if rcloneUp.Load() {
+		configureRcloneLogging()
+	}
+}
+
+func currentLogDir() string {
+	logDirMu.Lock()
+	defer logDirMu.Unlock()
+	return logDir
+}
+
+func init() {
+	// 重试日志走和 native 错误同一个通道（logcat / 桌面 stderr）。
+	engine.SetRetryLogger(func(format string, args ...any) {
+		nativeLog(fmt.Sprintf(format, args...))
+	})
 }
 
 func nativeLog(text string) {
@@ -79,9 +96,7 @@ func nativeLog(text string) {
 
 // appendPanicFile 在进程崩溃之前把信息落盘；logcat 被冲掉也还能查。
 func appendPanicFile(text string) {
-	logDirMu.Lock()
-	dir := logDir
-	logDirMu.Unlock()
+	dir := currentLogDir()
 	if dir == "" {
 		return
 	}

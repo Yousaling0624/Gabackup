@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -23,7 +25,9 @@ import (
 	_ "github.com/rclone/rclone/backend/webdav"
 	_ "github.com/rclone/rclone/cmd/serve"
 	_ "github.com/rclone/rclone/cmd/serve/restic"
+	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config/obscure"
+	rclonelog "github.com/rclone/rclone/fs/log"
 	_ "github.com/rclone/rclone/fs/operations" // operations/list、operations/mkdir
 	librclone "github.com/rclone/rclone/librclone/librclone"
 )
@@ -35,6 +39,35 @@ var (
 	rcloneUp   atomic.Bool
 )
 
+// configureRcloneLogging 把 rclone 自己的日志写进 logs/rclone.log。
+//
+// :root 的 stdout / stderr 都是 /dev/null，rclone 说明「远端为什么失败」的那行
+// `list failed: %#v %T`（ERROR 级）会被丢掉。级别不动（NOTICE）：ERROR 照样记，
+// DEBUG 会在整批备份里写进几万个对象级条目。
+func configureRcloneLogging() {
+	dir := currentLogDir()
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	file := filepath.Join(dir, "rclone.log")
+
+	// lumberjack 首次写入才建文件，且是 0600 root:root —— 主进程既读不了也截断不了。
+	// 先自己建好并 chmod 0666（umask 022 会把 0666 削成 0644，必须显式做）。
+	if f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o666); err == nil {
+		_ = f.Close()
+		_ = os.Chmod(file, 0o666)
+	}
+
+	rclonelog.Opt.File = file
+	// 有上限才走 lumberjack 轮转，否则无界 append
+	rclonelog.Opt.MaxSize = 8 * fs.Mebi
+	rclonelog.Opt.MaxBackups = 1
+	rclonelog.InitLogging()
+}
+
 // ensureRclone 第一次用到远程能力时才初始化；重复调用是空操作。
 func ensureRclone() {
 	if rcloneUp.Load() {
@@ -42,6 +75,8 @@ func ensureRclone() {
 	}
 	rcloneOnce.Do(func() {
 		librclone.Initialize()
+		// initialize 之后、第一次远程操作之前
+		configureRcloneLogging()
 		rcloneUp.Store(true)
 	})
 }

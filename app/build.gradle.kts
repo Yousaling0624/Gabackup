@@ -1,3 +1,10 @@
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.TaskAction
 import java.util.Properties
 
 plugins {
@@ -175,6 +182,124 @@ val ndkHome: String? = run {
 /** 允许用环境变量 GO 指定 go 可执行文件，否则交给 PATH 解析。 */
 val goCmd: String = System.getenv("GO")?.takeIf { it.isNotBlank() } ?: "go"
 
+// ==================== rclone SMB 连接池补丁 ====================
+
+/**
+ * rclone v1.76.0 的 SMB 连接池在 DirMove / List 里写了 `defer f.putConnection(&cn, err)`，
+ * defer 参数在注册时求值、err 恒为 nil，坏会话跳过 Echo 检查被塞回池子且复用不探活，
+ * 表现为列目录永久 500。上游 master 已修，v1.76.0 是最新发布版。
+ *
+ * 不能用 `go build -overlay`（Go 禁止替换 GOMODCACHE 下的文件），所以把整个 rclone
+ * 复制到 build 目录、摘掉 backend/smb/smb.go 由补丁文件顶上，再用带 `replace` 的
+ * 替代 go.mod（`-modfile`）编译。
+ */
+val rclonePatchSrc = nativeDir.file("rclone-patch/smb.go")
+
+/** Go 自己的判断最准；拿不到就按默认布局拼。 */
+val goModCache: String = runCatching {
+    providers.exec {
+        commandLine(goCmd, "env", "GOMODCACHE")
+    }.standardOutput.asText.get().trim()
+}.getOrDefault("").ifEmpty {
+    File(System.getProperty("user.home"), "go/pkg/mod").absolutePath
+}
+
+if (!rcloneVersion.startsWith("v")) {
+    error("app/native/go.mod 里找不到 rclone 版本，SMB 补丁副本无法定位")
+}
+val rcloneCacheDir = File(goModCache, "github.com/rclone/rclone@$rcloneVersion")
+val rclonePatchedSrc = layout.buildDirectory.dir("rclone-patched/src")
+val rcloneAltModFile = layout.buildDirectory.file("rclone-patched/native.mod")
+val rcloneAltSumFile = layout.buildDirectory.file("rclone-patched/native.sum")
+
+/**
+ * 生成 `-modfile` 用的替代 go.mod / go.sum。
+ *
+ * 不按上游那样在配置阶段直接写文件：本项目开了 configuration cache，配置阶段写
+ * 构建产物会在缓存命中时被跳过。做成任务后输入输出都由 Gradle 跟踪。
+ */
+abstract class GenerateGoModFile : DefaultTask() {
+    @get:InputFile
+    abstract val sourceMod: RegularFileProperty
+
+    @get:InputFile
+    abstract val sourceSum: RegularFileProperty
+
+    @get:OutputFile
+    abstract val outputMod: RegularFileProperty
+
+    @get:OutputFile
+    abstract val outputSum: RegularFileProperty
+
+    @get:Input
+    abstract val replaceTarget: Property<String>
+
+    @TaskAction
+    fun generate() {
+        val mod = outputMod.get().asFile
+        mod.parentFile.mkdirs()
+        mod.writeText(
+            sourceMod.get().asFile.readText() +
+                "\n// 本地补丁副本：SMB 连接池修复（见 app/native/rclone-patch/smb.go）\n" +
+                "replace github.com/rclone/rclone => ${replaceTarget.get()}\n"
+        )
+        // -modfile 要求配套的 go.sum 叫 <名字>.sum
+        sourceSum.get().asFile.copyTo(outputSum.get().asFile, overwrite = true)
+    }
+}
+
+/** module cache 为空时（首次 clone / 换机器）先把它拉下来。 */
+val downloadRcloneModule = tasks.register<Exec>("downloadRcloneModule") {
+    group = "build"
+    description = "确保 module cache 里有 rclone $rcloneVersion（补丁副本的来源）"
+
+    workingDir = nativeDir.asFile
+    inputs.file(nativeDir.file("go.mod"))
+    outputs.dir(rcloneCacheDir)
+    environment("GOTOOLCHAIN", "auto")
+    environment(
+        "GOPROXY",
+        System.getenv("GOPROXY").takeUnless { it.isNullOrBlank() } ?: "https://goproxy.cn,direct"
+    )
+    commandLine(goCmd, "mod", "download", "github.com/rclone/rclone")
+}
+
+/** 把 rclone 源码复制到 build 目录，并用补丁文件替换 SMB 后端。 */
+val prepareRcloneSrc = tasks.register<Sync>("prepareRcloneSrc") {
+    group = "build"
+    description = "把 rclone $rcloneVersion 复制到 build 目录并覆盖 SMB 连接池补丁文件"
+
+    from(rcloneCacheDir) {
+        // 摘掉这份，让补丁文件成为唯一来源（不依赖同名覆盖的处理顺序）
+        exclude("backend/smb/smb.go")
+        // module cache 里是 0444 / 0555，原样复制会让目标目录只读、后续文件写不进去
+        filePermissions {
+            unix("rw-r--r--")
+        }
+        dirPermissions {
+            unix("rwxr-xr-x")
+        }
+    }
+    from(rclonePatchSrc) { into("backend/smb") }
+    into(rclonePatchedSrc)
+
+    dependsOn(downloadRcloneModule)
+}
+
+val prepareNativeModFile = tasks.register<GenerateGoModFile>("prepareNativeModFile") {
+    group = "build"
+    description = "生成带 rclone replace 的替代 go.mod / go.sum（-modfile 用）"
+
+    sourceMod.set(nativeDir.file("go.mod"))
+    sourceSum.set(nativeDir.file("go.sum"))
+    outputMod.set(rcloneAltModFile)
+    outputSum.set(rcloneAltSumFile)
+    // replace 的相对路径按主模块根解析，绕不到 build 目录，只能写绝对路径。
+    replaceTarget.set(rclonePatchedSrc.map { it.asFile.absolutePath.replace("\\", "/") })
+
+    dependsOn(prepareRcloneSrc)
+}
+
 /** GOOS=android + c-shared 必须走 NDK 的 clang；Windows 上带 .cmd 后缀。 */
 val nativeHostTag: String = run {
     val osName = System.getProperty("os.name").orEmpty()
@@ -233,11 +358,15 @@ val nativeTasks = nativeAbis.map { abi ->
         environment("GOFLAGS", "-mod=mod")
         clang?.let { environment("CC", it) }
 
+        dependsOn(prepareRcloneSrc, prepareNativeModFile)
+
         // 不挂 doFirst/doLast 闭包：Gradle Kotlin DSL 的脚本对象引用会破坏 configuration cache。
         // 顺带生成的 libackupnext_native.h 由 packaging.excludes 挡在 APK 外。
         commandLine(
             goCmd, "build", "-buildmode=c-shared", "-trimpath",
             "-ldflags=-s -w",
+            // 替代 go.mod 把 rclone 指向 build 目录里的补丁副本
+            "-modfile=${rcloneAltModFile.get().asFile.absolutePath}",
             "-o", out.asFile.absolutePath, "."
         )
     }

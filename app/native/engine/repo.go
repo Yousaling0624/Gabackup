@@ -16,8 +16,23 @@ import (
 	"github.com/restic/restic/internal/backend/cache"
 	"github.com/restic/restic/internal/backend/local"
 	"github.com/restic/restic/internal/backend/rest"
+	"github.com/restic/restic/internal/backend/retry"
 	"github.com/restic/restic/internal/repository"
 )
+
+// 远端瞬时错误的重试预算。快档给界面等着结果的查询，重档给备份 / 恢复 / prune。
+// 备份期间目标应用被 SIGSTOP 冻结，等太久等于把它冻几分钟，所以比 restic 默认小。
+const (
+	retryBudgetFast = 15 * time.Second
+	retryBudgetBulk = 120 * time.Second
+)
+
+var retryLogf = func(format string, args ...any) {}
+
+// SetRetryLogger 让 main 包把重试日志接到 logcat / 文件；默认静默（桌面测试）。
+func SetRetryLogger(fn func(format string, args ...any)) {
+	retryLogf = fn
+}
 
 // RepoConfig 是 nativeSetRepo 注入的仓库凭据。代数每次注入递增，
 // 三个仓库缓存拿它当 key：换仓库 / 改密码后即使缓存没清也不会错误复用。
@@ -146,7 +161,8 @@ func restTransport() *http.Transport {
 
 // makeBackend 把项目里的仓库地址翻译成 restic backend。
 // 远程只支持 rest，由主进程起的 rclone serve restic 提供 rest_url。
-func makeBackend(ctx context.Context, location string, options map[string]string, create bool) (backend.Backend, bool, error) {
+// budget 是传输层瞬时错误的重试总时长：查询用快档，备份 / 恢复 / prune 用重档。
+func makeBackend(ctx context.Context, location string, options map[string]string, create bool, budget time.Duration) (backend.Backend, bool, error) {
 	if strings.HasPrefix(location, "remote:") {
 		restURL := options["rest_url"]
 		if restURL == "" {
@@ -156,7 +172,7 @@ func makeBackend(ctx context.Context, location string, options map[string]string
 		if err != nil {
 			return nil, true, wrapFailure("", err)
 		}
-		return &errorReportingBackend{Backend: be}, true, nil
+		return &errorReportingBackend{Backend: withRetry(be, budget)}, true, nil
 	}
 
 	if strings.HasPrefix(location, "rest:") {
@@ -164,7 +180,7 @@ func makeBackend(ctx context.Context, location string, options map[string]string
 		if err != nil {
 			return nil, true, wrapFailure("", err)
 		}
-		return &errorReportingBackend{Backend: be}, true, nil
+		return &errorReportingBackend{Backend: withRetry(be, budget)}, true, nil
 	}
 
 	if root, ok := localRoot(location); ok {
@@ -205,8 +221,27 @@ func openRestBackend(ctx context.Context, raw string, create bool) (backend.Back
 	return rest.Open(ctx, cfg, transport)
 }
 
-// errorReportingBackend 在传输层错误出现时先写 interrupted 帧，再短路后续操作，
-// 让 archiver / restore 尽快收尾，不用等源字节读满。
+// withRetry 把 restic 自带的 retry backend 套在 rest 后端上：5xx / 断连按预算重试，
+// 4xx / 缺件 / 密码错这类永久错误直接交给外层。
+//
+// 重试放在 errorReportingBackend 内层：只有预算耗尽后才写 interrupted 帧并短路整批，
+// 避免一次网络抖动把批量备份停掉。写操作由 retry backend 负责 Rewind 后整包重发，
+// Load 的 consumer 也按 backend 接口约定可重复调用。
+func withRetry(be backend.Backend, budget time.Duration) backend.Backend {
+	return retry.New(
+		be,
+		budget,
+		func(msg string, err error, delay time.Duration) {
+			retryLogf("[retry] %s 失败（%.1fs 后重试）：%v", msg, delay.Seconds(), err)
+		},
+		func(msg string, attempts int) {
+			retryLogf("[retry] %s 第 %d 次重试后成功", msg, attempts)
+		},
+	)
+}
+
+// errorReportingBackend 在重试用尽、传输层错误仍然出现时先写 interrupted 帧，
+// 再短路后续操作，让 archiver / restore 尽快收尾，不用等源字节读满。
 type errorReportingBackend struct {
 	backend.Backend
 	cancel atomic.Bool
@@ -272,8 +307,9 @@ func (b *errorReportingBackend) Delete(ctx context.Context) error {
 }
 
 // openRepository 打开仓库并派生密钥。indexed 为 true 时顺带把索引读进内存。
-func openRepository(ctx context.Context, cfg *RepoConfig, indexed bool) (*repository.Repository, error) {
-	be, _, err := makeBackend(ctx, cfg.Path, cfg.Options, false)
+// budget 透传给远程后端，决定瞬时错误的重试总时长。
+func openRepository(ctx context.Context, cfg *RepoConfig, indexed bool, budget time.Duration) (*repository.Repository, error) {
+	be, _, err := makeBackend(ctx, cfg.Path, cfg.Options, false, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +387,7 @@ var (
 
 const repoCacheIdle = 10 * time.Minute
 
-func openCached(ctx context.Context, indexed bool) (*repoLease, error) {
+func openCached(ctx context.Context, indexed bool, budget time.Duration) (*repoLease, error) {
 	cfg, err := repoConfig()
 	if err != nil {
 		return nil, err
@@ -382,7 +418,7 @@ func openCached(ctx context.Context, indexed bool) (*repoLease, error) {
 
 	// 打开仓库可能要几秒（远程仓库还要 scrypt + 联网），不能一直占着缓存锁：
 	// 旧实现也是先放开锁再打开，换仓库的 setRepo 不会被慢查询卡住。
-	repo, err := openRepository(ctx, cfg, indexed)
+	repo, err := openRepository(ctx, cfg, indexed, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -400,11 +436,12 @@ func openCached(ctx context.Context, indexed bool) (*repoLease, error) {
 }
 
 func openRepo() (*repoLease, error) {
-	return openCached(context.Background(), false)
+	return openCached(context.Background(), false, retryBudgetFast)
 }
 
 func openIndexedRepo() (*repoLease, error) {
-	return openCached(context.Background(), true)
+	// restore / prune 都是一次传大包的写操作，按重档给预算。
+	return openCached(context.Background(), true, retryBudgetBulk)
 }
 
 // openBackupRepo 按批次缓存已建索引的仓库。同一批备份里打开仓库（scrypt
@@ -423,7 +460,7 @@ func openBackupRepo(batch *string) (*repoLease, error) {
 		name = strings.TrimSpace(*batch)
 	}
 	if name == "" {
-		repo, err := openRepository(context.Background(), cfg, true)
+		repo, err := openRepository(context.Background(), cfg, true, retryBudgetBulk)
 		if err != nil {
 			return nil, err
 		}
@@ -448,7 +485,7 @@ func openBackupRepo(batch *string) (*repoLease, error) {
 	}
 	backupCacheMu.Unlock()
 
-	repo, err := openRepository(context.Background(), cfg, true)
+	repo, err := openRepository(context.Background(), cfg, true, retryBudgetBulk)
 	if err != nil {
 		return nil, err
 	}

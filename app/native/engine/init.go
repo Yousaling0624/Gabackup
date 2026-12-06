@@ -24,7 +24,7 @@ func RepoLayout(path string, options map[string]string) (*Layout, error) {
 
 	// 远程只有 config 可信：restic 协议对不存在的目录返回 200 + 空列表，
 	// keys/data/index/snapshots 的「列成功 = 存在」全是假阳性。
-	be, _, err := makeBackend(context.Background(), path, options, false)
+	be, _, err := makeBackend(context.Background(), path, options, false, retryBudgetFast)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +56,7 @@ func isDir(path string) bool {
 // InitRepo 建库或校验已有仓库。候选凭据只用于这一次请求，不写全局配置。
 func InitRepo(request *InitRequest) error {
 	ctx := context.Background()
-	be, _, err := makeBackend(ctx, request.Path, request.Options, request.ForceInit)
+	be, _, err := makeBackend(ctx, request.Path, request.Options, request.ForceInit, retryBudgetBulk)
 	if err != nil {
 		return err
 	}
