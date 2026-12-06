@@ -34,7 +34,7 @@ object UpdateChecker {
                 requestMethod = "GET"
                 setRequestProperty("Accept", "application/vnd.github+json")
                 // GitHub API 没有 User-Agent 会直接 403
-                setRequestProperty("User-Agent", "LiBackupNext/${BuildConfig.APP_VERSION}")
+                setRequestProperty("User-Agent", "Gabackup/${BuildConfig.APP_VERSION}")
             }
             try {
                 if (conn.responseCode != HttpURLConnection.HTTP_OK) {
@@ -43,9 +43,13 @@ object UpdateChecker {
                 val release = conn.inputStream.bufferedReader().use { it.readText() }
                     .parseJson<GithubReleaseDto>()
 
-                // tag_name 就是打包时的 versionName（例如 1.2.1），直接比字符串
+                // release tag 带 v 前缀（v1.2.1），versionName 不带（1.2.1）；
+                // 去掉前缀再比，否则已经是最新版也会一直弹「发现新版本」。
                 val tag = release.tagName.trim()
-                if (tag.isEmpty() || tag == BuildConfig.APP_VERSION) return@runCatching null
+                val version = tag.removePrefix("v").removePrefix("V")
+                if (version.isEmpty() || version == BuildConfig.APP_VERSION.removePrefix("v")) {
+                    return@runCatching null
+                }
 
                 ReleaseInfo(
                     version = tag,

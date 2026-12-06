@@ -205,7 +205,7 @@ fun SettingsContent(
                 SettingsCard(
                     shape = shape,
                     title = "备份自身",
-                    subtitle = "备份时将 LiBackupNext 的安装包复制到 rustic 仓库的根目录",
+                    subtitle = "备份时将 Gabackup 的安装包复制到 rustic 仓库的根目录",
                     trailing = {
                         Switch(
                             checked = backupSelf,

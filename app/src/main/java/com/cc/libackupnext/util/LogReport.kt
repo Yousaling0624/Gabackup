@@ -23,7 +23,7 @@ object LogReport {
     private const val LOGCAT_LINES = 500
 
     fun suggestedFileName(): String =
-        "LiBackupNext-logs-" +
+        "Gabackup-logs-" +
                 SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".zip"
 
     fun writeTo(context: Context, uri: Uri): Result<Unit> = runCatching {

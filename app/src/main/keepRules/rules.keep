@@ -1,5 +1,5 @@
 # ============================================================
-# LiBackupNext 的 R8 keep 规则
+# Gabackup 的 R8 keep 规则
 #
 # AGP 会把 src/main/keepRules 下的所有 *.keep 合并后交给 R8，
 # 不需要在 build.gradle.kts 里再配 proguardFiles。

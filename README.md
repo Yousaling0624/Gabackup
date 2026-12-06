@@ -1,4 +1,4 @@
-# 锂备份 · LiBackupNext
+# 镓备份 · Gabackup
 
 一个基于 [restic](https://github.com/restic/restic)、兼容 rustic 仓库格式的 Android 应用与数据备份工具。
 需要 **root**，支持整应用备份、批量操作、多用户和增量去重；仓库可以放在本地目录，

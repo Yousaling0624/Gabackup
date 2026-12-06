@@ -146,7 +146,7 @@ jobs:
           set -e
           VERSION="${{ steps.ver.outputs.version }}"
           IN=app/build/outputs/apk/release/app-release-unsigned.apk
-          OUT="LiBackupNext-${VERSION}.apk"
+          OUT="Gabackup-${VERSION}.apk"
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
 
           if [ -n "$KEYSTORE_BASE64" ]; then
@@ -188,7 +188,7 @@ jobs:
       - name: 生成变更日志
         run: |
           VERSION="${{ steps.ver.outputs.version }}"
-          APK="LiBackupNext-${VERSION}.apk"
+          APK="Gabackup-${VERSION}.apk"
 
           # 上一次发版打的 tag（不含本次）。HEAD 就是本次 tag 的提交，
           # 从 HEAD^ 往前找最近的 tag，拿到的就是「上回打包」那个点。
@@ -266,10 +266,10 @@ jobs:
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
-          name: LiBackupNext-${{ steps.ver.outputs.version }}
+          name: Gabackup-${{ steps.ver.outputs.version }}
           path: |
-            LiBackupNext-${{ steps.ver.outputs.version }}.apk
-            LiBackupNext-${{ steps.ver.outputs.version }}.apk.sha256
+            Gabackup-${{ steps.ver.outputs.version }}.apk
+            Gabackup-${{ steps.ver.outputs.version }}.apk.sha256
           if-no-files-found: error
 
       - name: 创建 Release
@@ -279,10 +279,10 @@ jobs:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', steps.ver.outputs.version) || github.ref_name }}
           # 手动触发时 GitHub 默认把新 tag 打在默认分支上，必须显式指向本次构建的提交
           target_commitish: ${{ github.sha }}
-          name: LiBackupNext v${{ steps.ver.outputs.version }}
+          name: Gabackup v${{ steps.ver.outputs.version }}
           body_path: release-body.md
           files: |
-            LiBackupNext-${{ steps.ver.outputs.version }}.apk
-            LiBackupNext-${{ steps.ver.outputs.version }}.apk.sha256
+            Gabackup-${{ steps.ver.outputs.version }}.apk
+            Gabackup-${{ steps.ver.outputs.version }}.apk.sha256
           draft: false
           prerelease: false

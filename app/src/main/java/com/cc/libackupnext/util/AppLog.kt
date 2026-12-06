@@ -550,7 +550,7 @@ object AppLog {
 
     /** 导出包里的环境信息：软件版本 + 设备 / 系统核心字段。 */
     fun environmentText(): String = buildString {
-        append("LiBackupNext 环境信息\n")
+        append("Gabackup 环境信息\n")
         append("=".repeat(48)).append('\n')
         append("生成时间: ").append(fullTimeText()).append('\n')
         append("会话: ").append(if (::sessionId.isInitialized) sessionId else "未初始化")

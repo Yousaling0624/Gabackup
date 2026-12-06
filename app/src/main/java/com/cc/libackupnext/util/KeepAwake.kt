@@ -12,7 +12,7 @@ import android.os.PowerManager
 object KeepAwake {
 
     private const val TAG = "KeepAwake"
-    private const val WAKE_LOCK_TAG = "LiBackupNext:operation"
+    private const val WAKE_LOCK_TAG = "Gabackup:operation"
 
     /** 单个操作最长占用 3 小时，防止异常情况下一直不放。 */
     private const val TIMEOUT_MS = 3 * 60 * 60 * 1000L

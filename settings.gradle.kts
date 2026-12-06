@@ -32,6 +32,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "LiBackupNext"
+rootProject.name = "Gabackup"
 include(":app")
 include(":hidden-api")

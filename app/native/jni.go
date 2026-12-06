@@ -34,7 +34,7 @@ static void libackup_release_string(JNIEnv* env, jstring value, const jchar* cha
 // 真机走 liblog，出错信息进 logcat；桌面构建只需要能看到这句话。
 static void libackup_log(const char* text) {
 #ifdef __ANDROID__
-	__android_log_print(6, "LiBackupGo", "%s", text);
+	__android_log_print(6, "GabackupGo", "%s", text);
 #else
 	fputs(text, stderr);
 	fputc('\n', stderr);

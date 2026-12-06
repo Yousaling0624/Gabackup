@@ -4,7 +4,7 @@
   <!-- 只影响启动窗口和系统栏初始状态，界面颜色全部由 Compose 的 ColorScheme 决定。
        DayNight 让系统自动切亮/暗，避免暗色模式下启动窗口白闪。
        平台没有 Theme.DeviceDefault.DayNight.NoActionBar，所以手动去掉 ActionBar。 -->
-  <style name="Theme.LiBackupNext" parent="@android:style/Theme.DeviceDefault.DayNight">
+  <style name="Theme.Gabackup" parent="@android:style/Theme.DeviceDefault.DayNight">
     <item name="android:windowActionBar">false</item>
     <item name="android:windowNoTitle">true</item>
     <item name="android:windowBackground">@color/window_background</item>

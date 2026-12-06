@@ -185,7 +185,7 @@ fun AboutScreen(
 
             Spacer(modifier = Modifier.height(18.dp))
             Text(
-                text = "锂备份",
+                text = "镓备份",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface

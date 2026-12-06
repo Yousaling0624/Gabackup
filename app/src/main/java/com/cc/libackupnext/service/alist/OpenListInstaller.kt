@@ -221,7 +221,7 @@ internal class OpenListInstaller(private val context: Context) {
             instanceFollowRedirects = true
             connectTimeout = 30_000
             readTimeout = 180_000
-            setRequestProperty("User-Agent", "LiBackupNext/${BuildConfig.APP_VERSION}")
+            setRequestProperty("User-Agent", "Gabackup/${BuildConfig.APP_VERSION}")
             setRequestProperty("Accept", "application/octet-stream")
         }
         try {
