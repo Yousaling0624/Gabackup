@@ -85,7 +85,7 @@
 - 夸克快速登录在内嵌 WebView 里完成：登录成功后从 `CookieManager` 读到 `__pus` / `__puus`，校验有效后通过 AList 管理 API 添加或更新 Quark 存储；Cookie 不写日志。
 - `-PnativeAbis` 默认 `arm64-v8a,x86_64`；debug 带 x86_64，release 的 `abiFilters` 只留 arm64-v8a。环境变量 `GO` / `ANDROID_NDK_HOME` / `GOPROXY` 可覆盖工具路径。
 - `BuildConfig` 写入 `APP_VERSION`（更新检查用）以及从 `app/native/go.mod` 读出的 `RESTIC_VERSION` / `RCLONE_VERSION`（设置页展示）。
-- `scripts/build-native.sh` 用于单独重编某个 ABI 排错，`scripts/dedupe-hardlinks.sh` 用于修复早期版本恢复时丢失的硬链接；`.github/workflows/release.yml` 在 push `master` 时自动构建、签名并发 Release，版本号由 CI 生成（`0.1.<run_number>`），不需要手动打 tag。
+- `scripts/build-native.sh` 用于单独重编某个 ABI 排错，`scripts/dedupe-hardlinks.sh` 用于修复早期版本恢复时丢失的硬链接；`.github/workflows/release.yml` 在 push `main` 时自动构建、签名并发 Release，版本号由 CI 生成（`0.1.<run_number>`），不需要手动打 tag。
 - **体积优化**：Go 侧 `-trimpath -ldflags="-s -w"`，rclone 只注册 `local / webdav / sftp / smb` 四个后端与 `serve restic`；APK 排除 `.h`，`useLegacyPackaging` 压缩 so 与 dex，资源裁剪但不混淆。
 
 ## 仓库结构

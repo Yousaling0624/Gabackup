@@ -25,7 +25,7 @@
    WSL/Windows 环境按仓库现有的 SDK/NDK 配置执行。验证失败不要提交。
 
 4. 提交前 `git status` 确认只有预期文件。
-5. 完成后直接 commit 并 push `origin/master`，无需询问或等待用户指示（已长期授权）。
+5. 完成后直接 commit 并 push `origin/main`，无需询问或等待用户指示（已长期授权）。
    push 命中构建路径后，CI 会自动构建并发布 Release。
 
 **验证失败时不要提交。** 先修复；修不好就如实说明失败项和原因。不要用 `--no-verify`、
@@ -34,7 +34,7 @@
 ## 3. 版本与发布（重要）
 
 - **不要手动升版本号、打 tag、发 Release。**
-- `.github/workflows/release.yml` 在每次 push `master` 命中 `app/**`、`hidden-api/**`、
+- `.github/workflows/release.yml` 在每次 push `main` 命中 `app/**`、`hidden-api/**`、
   Gradle、`scripts/**` 或工作流/脚本路径时：
   1. 生成 `versionName = 0.1.<GITHUB_RUN_NUMBER>`、`versionCode = 1000000 + GITHUB_RUN_NUMBER`；
   2. 跑单元测试、`assembleRelease`，用 GitHub Secrets 里的 keystore 签名（没有则回退 debug 签名）；

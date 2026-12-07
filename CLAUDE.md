@@ -4,8 +4,8 @@
 
 最低限度必须遵守：
 
-- 提交改动后直接 `git push` 到 `origin/master`，无需等待用户手动指令。
-- 不要手动升版本号、打 tag、发 Release：push `master` 命中构建路径后，CI 自动生成
+- 提交改动后直接 `git push` 到 `origin/main`，无需等待用户手动指令。
+- 不要手动升版本号、打 tag、发 Release：push `main` 命中构建路径后，CI 自动生成
   `0.1.<run_number>`（versionCode `1000000 + run_number`）并发布 Release。
 - 纯文档改动不触发发版；验证失败不要提交。
 - commit 使用 Conventional Commits（`feat:` / `fix:` / `ci:` / `docs:` …），正文用列表

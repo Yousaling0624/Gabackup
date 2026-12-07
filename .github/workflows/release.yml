@@ -1,10 +1,10 @@
 name: Build & Release APK
 
-# push master 自动发版：版本号由 CI 生成（0.1.<run_number>），不再手动打 tag。
+# push main 自动发版：版本号由 CI 生成（0.1.<run_number>），不再手动打 tag。
 # 纯文档改动不命中 paths，不会发版；PR 只跑 ci.yml。
 on:
   push:
-    branches: [master]
+    branches: [main]
     paths:
       - 'app/**'
       - 'hidden-api/**'
@@ -47,12 +47,12 @@ jobs:
     steps:
       # 生成变更日志要读历史，必须完整 clone
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: 安装 JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
@@ -61,13 +61,13 @@ jobs:
       # 没有 Go 就编不出 libackupnext_native.so。版本直接读 go.mod，
       # 不在 CI 里再维护一份版本号；go.sum 用来缓存模块。
       - name: 安装 Go（编译 native JNI 库）
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: app/native/go.mod
           cache-dependency-path: app/native/go.sum
 
       - name: 安装 Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           packages: "platform-tools"
           accept-android-sdk-licenses: true
@@ -90,12 +90,12 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
       - name: 配置 Gradle 缓存
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
 
       # 没配签名 secrets 时回退到 debug 签名。把这把 key 缓存下来，
-      # 后续版本才能覆盖安装。缓存作用域固定在 master。
+      # 后续版本才能覆盖安装。缓存作用域固定在 main。
       - name: 复用 debug 签名密钥
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.android/debug.keystore
           key: android-debug-keystore-release-v1
@@ -184,7 +184,7 @@ jobs:
           ls -lh "$OUT"
 
       - name: 上传构建产物
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Gabackup-${{ steps.version.outputs.version }}
           path: |
@@ -193,20 +193,20 @@ jobs:
           if-no-files-found: error
 
   release:
-    # 只有 master 上的 push / 手动触发才发布；其他分支只构建
-    if: github.ref == 'refs/heads/master'
+    # 只有 main 上的 push / 手动触发才发布；其他分支只构建
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: 下载构建产物
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: Gabackup-${{ needs.build.outputs.version }}
           path: release
