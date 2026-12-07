@@ -1,0 +1,95 @@
+name: CI
+
+# push master 的构建与发版由 release.yml 负责，这里只做 PR 检查
+on:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'scripts/**'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/release.yml'
+      - '.github/scripts/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    env:
+      NDK_VERSION: "30.0.16248370"
+      JAVA_VERSION: "21"
+      GOPROXY: "https://proxy.golang.org,direct"
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: 安装 Go（编译 native JNI 库）
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: app/native/go.mod
+          cache-dependency-path: app/native/go.sum
+
+      - name: 安装 Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+          accept-android-sdk-licenses: true
+
+      - name: 接受 SDK 许可
+        run: yes | sdkmanager --licenses > /dev/null || true
+
+      - name: 安装 NDK 与平台
+        run: |
+          set -e
+          sdkmanager --install "ndk;$NDK_VERSION" > /dev/null
+          sdkmanager --install "platforms;android-37" > /dev/null 2>&1 \
+            || sdkmanager --install "platforms;android-37.0" > /dev/null 2>&1 \
+            || true
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: 配置 Gradle 缓存
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 检查发版脚本
+        run: bash -n .github/scripts/release-notes.sh
+
+      - name: 单元测试
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest \
+            -PnativeAbis=arm64-v8a,x86_64 \
+            --no-daemon --stacktrace
+
+      - name: 构建 debug APK
+        run: |
+          ./gradlew :app:assembleDebug \
+            -PnativeAbis=arm64-v8a,x86_64 \
+            --no-daemon --stacktrace
+
+      - name: 上传 debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Gabackup-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7

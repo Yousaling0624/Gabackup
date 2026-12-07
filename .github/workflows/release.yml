@@ -1,30 +1,39 @@
-name: Build & Release
+name: Build & Release APK
 
-# 打 tag 自动发包：v1.2.3 和 1.2.3，也可以手动指定版本号
+# push master 自动发版：版本号由 CI 生成（0.1.<run_number>），不再手动打 tag。
+# 纯文档改动不命中 paths，不会发版；PR 只跑 ci.yml。
 on:
   push:
-    tags:
-      # v 开头的（v1.2.3）
-      - "v[0-9]*"
-      # 纯版本号（1.2.3）
-      - "[0-9]*"
+    branches: [master]
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'scripts/**'
+      - '.github/workflows/release.yml'
+      - '.github/scripts/**'
   workflow_dispatch:
-    inputs:
-      version:
-        description: "输入版本号(不带V)"
-        required: true
-        default: "1.0.0"
 
 permissions:
   contents: write
 
+# 每次 push 都要发布，不能取消进行中的任务；按顺序排队
 concurrency:
-  group: release-${{ github.ref }}
+  group: android-release
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      version_code: ${{ steps.version.outputs.version_code }}
+      signed: ${{ steps.sign.outputs.signed }}
 
     env:
       NDK_VERSION: "30.0.16248370"
@@ -48,7 +57,7 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
 
       # preBuild 会跑 buildNative_*：go build -buildmode=c-shared，
-      # 没有 Go 就编不出 libackupnext_native.so。版本直接读 go.mod（go 1.26.0），
+      # 没有 Go 就编不出 libackupnext_native.so。版本直接读 go.mod，
       # 不在 CI 里再维护一份版本号；go.sum 用来缓存模块。
       - name: 安装 Go（编译 native JNI 库）
         uses: actions/setup-go@v5
@@ -83,38 +92,26 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       # 没配签名 secrets 时回退到 debug 签名。把这把 key 缓存下来，
-      # 后续正式版才能覆盖安装。正式发包通过 workflow_dispatch 在 master 分支跑，
-      # 缓存作用域固定在 master，不会因为每次 tag 不同而取不到。
+      # 后续版本才能覆盖安装。缓存作用域固定在 master。
       - name: 复用 debug 签名密钥
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: android-debug-keystore-release-v1
 
+      # 版本号完全由 CI 生成，和 claudroid 一样：
+      #   versionName = 0.1.<GITHUB_RUN_NUMBER>
+      #   versionCode = 1000000 + GITHUB_RUN_NUMBER
+      # 基线 1000000 是为了盖过历史版本 1.7.3（10703），否则 Android 会拒绝降级安装。
+      # 注意：删除/重建工作流会让 run_number 归零，届时需要调高这个基线。
       - name: 计算版本号
-        id: ver
+        id: version
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ github.event.inputs.version }}"
-          else
-            # tag 触发：v1.2.3 和 1.2.3 都支持，去掉可能的前缀 v
-            VERSION="${GITHUB_REF_NAME#v}"
-          fi
-
-          # 匹配 1.2.3 这样的版本号
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::版本号「$VERSION」不合法，应为 1.2.3 或 v1.2.3"
-            exit 1
-          fi
-
-          # versionCode 用 major*10000 + minor*100 + patch，保证单调递增
-          IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
-          PATCH="${PATCH%%[!0-9]*}"
-          CODE=$(( ${MAJOR:-0} * 10000 + ${MINOR:-0} * 100 + ${PATCH:-0} ))
-
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "code=$CODE" >> "$GITHUB_OUTPUT"
-          echo "版本 $VERSION（versionCode=$CODE）"
+          version="0.1.${GITHUB_RUN_NUMBER}"
+          version_code="$((1000000 + GITHUB_RUN_NUMBER))"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${version_code}" >> "$GITHUB_OUTPUT"
+          echo "版本 ${version}（versionCode=${version_code}）"
 
       # assembleRelease 不编译 src/test：测试源码有错也发现不了。放在打包前跑，
       # 测试不过就不发正式版。testDebugUnitTest 会触发 preBuild → buildNative，
@@ -131,8 +128,8 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleRelease \
             -PnativeAbis=arm64-v8a \
-            -PversionName=${{ steps.ver.outputs.version }} \
-            -PversionCode=${{ steps.ver.outputs.code }} \
+            -PversionName=${{ steps.version.outputs.version }} \
+            -PversionCode=${{ steps.version.outputs.version_code }} \
             --no-daemon --stacktrace
 
       - name: 签名
@@ -144,7 +141,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -e
-          VERSION="${{ steps.ver.outputs.version }}"
+          VERSION="${{ steps.version.outputs.version }}"
           IN=app/build/outputs/apk/release/app-release-unsigned.apk
           OUT="Gabackup-${VERSION}.apk"
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
@@ -185,104 +182,66 @@ jobs:
           sha256sum "$OUT" | tee "$OUT.sha256"
           ls -lh "$OUT"
 
-      - name: 生成变更日志
-        run: |
-          VERSION="${{ steps.ver.outputs.version }}"
-          APK="Gabackup-${VERSION}.apk"
-
-          # 上一次发版打的 tag（不含本次）。HEAD 就是本次 tag 的提交，
-          # 从 HEAD^ 往前找最近的 tag，拿到的就是「上回打包」那个点。
-          PREV=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
-          if [ -n "$PREV" ]; then
-            # 只取「上次发版 → 这次发版」之间的提交
-            LOG=$(git log "$PREV..HEAD" --no-merges --pretty=format:'%h%x09%s')
-          else
-            # 首次发版，没有可对比的区间，就把全部提交都列出来
-            LOG=$(git log --no-merges --pretty=format:'%h%x09%s')
-          fi
-
-          # 按 Conventional Commits 的类型分组：feat / fix / chore …
-          # TYPES 的顺序就是输出顺序，没写类型前缀的落到最后的「其他」
-          TYPES=(feat fix perf refactor style docs test build ci chore revert)
-          declare -A TITLE=(
-            [feat]="新功能" [fix]="修复" [perf]="性能" [refactor]="重构"
-            [style]="样式" [docs]="文档" [test]="测试" [build]="构建"
-            [ci]="CI" [chore]="杂项" [revert]="回滚"
-          )
-          declare -A BUCKET=()
-
-          while IFS=$'\t' read -r HASH SUBJECT; do
-            if [ -z "${HASH:-}" ]; then continue; fi
-
-            TYPE="other"
-            BODY="$SUBJECT"
-            # 解析 "type(scope)!: subject"
-            if [[ "$SUBJECT" =~ ^([A-Za-z]+)(\([^\)]*\))?!?:[[:space:]]*(.+)$ ]]; then
-              CAND=$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]')
-              case "$CAND" in
-                feat|fix|perf|refactor|style|docs|test|build|ci|chore|revert)
-                  TYPE="$CAND"
-                  BODY="${BASH_REMATCH[3]}"
-                  ;;
-              esac
-            fi
-            BUCKET[$TYPE]+="- ${BODY}（\`${HASH}\`）"$'\n'
-          done <<< "$LOG"
-
-          {
-            if [ "${{ steps.sign.outputs.signed }}" = "release" ]; then
-              echo "> 正式签名，可直接覆盖安装旧版本。"
-            else
-              echo "> 仓库未配置签名 secrets，本次 APK 使用 debug 签名：可以安装，但不能覆盖正式签名的旧版本，需要先卸载。"
-            fi
-            echo
-            echo "## 变更"
-            echo
-            COUNT=0
-            for t in "${TYPES[@]}"; do
-              if [ -n "${BUCKET[$t]:-}" ]; then
-                echo "### ${TITLE[$t]}"
-                echo
-                printf '%s' "${BUCKET[$t]}"
-                echo
-                COUNT=$((COUNT + 1))
-              fi
-            done
-            if [ -n "${BUCKET[other]:-}" ]; then
-              echo "### 其他"
-              echo
-              printf '%s' "${BUCKET[other]}"
-              echo
-              COUNT=$((COUNT + 1))
-            fi
-            if [ "$COUNT" -eq 0 ]; then
-              echo "- 无"
-              echo
-            fi
-          } > release-body.md
-
-          cat release-body.md
-
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
-          name: Gabackup-${{ steps.ver.outputs.version }}
+          name: Gabackup-${{ steps.version.outputs.version }}
           path: |
-            Gabackup-${{ steps.ver.outputs.version }}.apk
-            Gabackup-${{ steps.ver.outputs.version }}.apk.sha256
+            Gabackup-${{ steps.version.outputs.version }}.apk
+            Gabackup-${{ steps.version.outputs.version }}.apk.sha256
           if-no-files-found: error
 
-      - name: 创建 Release
-        uses: softprops/action-gh-release@v2
+  release:
+    # 只有 master 上的 push / 手动触发才发布；其他分支只构建
+    if: github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
         with:
-          # 手动触发时用计算出来的版本号建 tag，tag 触发时用原 tag
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', steps.ver.outputs.version) || github.ref_name }}
-          # 手动触发时 GitHub 默认把新 tag 打在默认分支上，必须显式指向本次构建的提交
-          target_commitish: ${{ github.sha }}
-          name: Gabackup v${{ steps.ver.outputs.version }}
-          body_path: release-body.md
-          files: |
-            Gabackup-${{ steps.ver.outputs.version }}.apk
-            Gabackup-${{ steps.ver.outputs.version }}.apk.sha256
-          draft: false
-          prerelease: false
+          fetch-depth: 0
+
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: Gabackup-${{ needs.build.outputs.version }}
+          path: release
+
+      - name: 生成变更日志
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          SIGNED: ${{ needs.build.outputs.signed }}
+        run: |
+          bash .github/scripts/release-notes.sh \
+            "v${{ needs.build.outputs.version }}" release-notes.md
+
+      - name: 创建 / 更新 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.build.outputs.version }}
+        run: |
+          set -e
+          apk="$(find release -maxdepth 1 -name '*.apk' -print -quit)"
+          sha="$(find release -maxdepth 1 -name '*.sha256' -print -quit)"
+          if [ -z "$apk" ] || [ -z "$sha" ]; then
+            echo "缺少构建包或校验文件，发布中止"
+            ls -l release
+            exit 1
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" \
+              --title "Gabackup $TAG" \
+              --notes-file release-notes.md \
+              --latest
+            gh release upload "$TAG" "$apk" "$sha" --clobber
+          else
+            gh release create "$TAG" "$apk" "$sha" \
+              --title "Gabackup $TAG" \
+              --notes-file release-notes.md \
+              --target "$GITHUB_SHA" \
+              --latest
+          fi

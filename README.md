@@ -73,10 +73,11 @@
 
 # 只编 arm64 的 native 库，编译时间减半
 ./gradlew :app:assembleRelease -PnativeAbis=arm64-v8a
-
-# 打版本号（默认 versionName=1.0.0 / versionCode=1）
-./gradlew :app:assembleRelease -PversionName=1.2.3 -PversionCode=10203
 ```
+
+- 本地构建的版本号从最新的 `v0.1.*` tag 推导（例如 `0.1.7-dev`）；
+  正式发版由 CI 生成 `0.1.<run_number>`，不需要手动传 `versionName` / `versionCode`，
+  也不要手动打 tag。
 
 - `preBuild` 会自动跑按 ABI 拆开的 `buildNative_*`（`go build -buildmode=c-shared`，NDK clang + `GOOS=android`）；`jniLibs/` 被 gitignore 忽略，首次克隆会自动重建，产物只有一个 `libackupnext_native.so`，restic 与 rclone 都编在里面。
 - 内置 AList 的内核**不打进 APK**：应用第一次启用 AList 时，`OpenListInstaller` 从上游 release 下载 `openlist-android-{arm64,amd64}.tar.gz`（约 55MB）、校验 MD5 后解出 `libopenlist.so`（约 165MB），放在应用私有目录（`noBackupFilesDir/openlist/bin/`）。版本在 `app/build.gradle.kts` 顶部的 `openListVersion`，下载地址和 MD5 在安装器里，升级时一起改。
@@ -84,7 +85,7 @@
 - 夸克快速登录在内嵌 WebView 里完成：登录成功后从 `CookieManager` 读到 `__pus` / `__puus`，校验有效后通过 AList 管理 API 添加或更新 Quark 存储；Cookie 不写日志。
 - `-PnativeAbis` 默认 `arm64-v8a,x86_64`；debug 带 x86_64，release 的 `abiFilters` 只留 arm64-v8a。环境变量 `GO` / `ANDROID_NDK_HOME` / `GOPROXY` 可覆盖工具路径。
 - `BuildConfig` 写入 `APP_VERSION`（更新检查用）以及从 `app/native/go.mod` 读出的 `RESTIC_VERSION` / `RCLONE_VERSION`（设置页展示）。
-- `scripts/build-native.sh` 用于单独重编某个 ABI 排错，`scripts/dedupe-hardlinks.sh` 用于修复早期版本恢复时丢失的硬链接；`.github/workflows/release.yml` 打 tag 自动构建、签名并发 Release。
+- `scripts/build-native.sh` 用于单独重编某个 ABI 排错，`scripts/dedupe-hardlinks.sh` 用于修复早期版本恢复时丢失的硬链接；`.github/workflows/release.yml` 在 push `master` 时自动构建、签名并发 Release，版本号由 CI 生成（`0.1.<run_number>`），不需要手动打 tag。
 - **体积优化**：Go 侧 `-trimpath -ldflags="-s -w"`，rclone 只注册 `local / webdav / sftp / smb` 四个后端与 `serve restic`；APK 排除 `.h`，`useLegacyPackaging` 压缩 so 与 dex，资源裁剪但不混淆。
 
 ## 仓库结构
@@ -108,7 +109,7 @@ app/
   src/main/jniLibs/  native 构建产物（gitignore）
 hidden-api/        隐藏 API 的编译期 stub（compileOnly，不进 APK）
 scripts/           构建 / 修复脚本
-.github/workflows/ CI 发版
+.github/workflows/ CI 检查与自动发版
 ```
 
 `RemoteBackend.kt` 是唯一拼 rclone inline 配置的地方；

@@ -41,9 +41,63 @@ fun goModuleVersion(text: String, module: String): String {
 val resticVersion = goModuleVersion(nativeGoModText.getOrElse(""), "github.com/restic/restic")
 val rcloneVersion = goModuleVersion(nativeGoModText.getOrElse(""), "github.com/rclone/rclone")
 
+// ==================== 版本号 ====================
+
+// CI 用 -PversionName / -PversionCode 覆盖；本地构建从最新的 v0.1.* tag 推导，
+// 不把某个已发布版本号写死在仓库里（与 claudroid 的做法一致）。
+// versionCode 基线取 1000000：历史版本最高到 1.7.3（10703），这样新版本号
+// 0.1.* 仍能覆盖安装旧版，不会触发 Android 的降级拒绝。
+val versionCodeBase = 1_000_000
+
+/**
+ * 直接读 .git 下的 tag 引用，不启动 git 进程。
+ * gradle.properties 开了 configuration-cache，配置阶段启动外部进程会构建失败。
+ */
+fun gitTags(): List<String> {
+    val dotGit = File(rootProject.projectDir, ".git")
+    val gitDir = if (dotGit.isDirectory) {
+        dotGit
+    } else {
+        val line = runCatching {
+            dotGit.readLines().firstOrNull { it.startsWith("gitdir:") }
+        }.getOrNull() ?: return emptyList()
+        val path = line.removePrefix("gitdir:").trim()
+        val dir = File(path)
+        if (dir.isAbsolute) dir else File(rootProject.projectDir, path)
+    }
+
+    val tags = mutableSetOf<String>()
+    File(gitDir, "refs/tags").walkTopDown()
+        .filter { it.isFile }
+        .forEach { file ->
+            tags += file.relativeTo(File(gitDir, "refs/tags")).invariantSeparatorsPath
+        }
+    val packed = File(gitDir, "packed-refs")
+    if (packed.isFile) {
+        packed.readLines().forEach { line ->
+            if (line.isNotBlank() && !line.startsWith("#") && !line.startsWith("^")) {
+                val parts = line.split(' ', limit = 2)
+                if (parts.size == 2) {
+                    tags += parts[1].removePrefix("refs/tags/")
+                }
+            }
+        }
+    }
+    return tags.toList()
+}
+
+fun latestLocalTagRun(): Int? = gitTags()
+    .filter { it.matches(Regex("v0\\.1\\.\\d+")) }
+    .mapNotNull { it.substringAfterLast('.').toIntOrNull() }
+    .maxOrNull()
+
+fun localVersionName(): String = latestLocalTagRun()?.let { "0.1.$it-dev" } ?: "0.1.0-dev"
+
+fun localVersionCode(): Int = versionCodeBase + (latestLocalTagRun() ?: 0) + 1
+
 // 更新检查要比对的版本号，和 versionName 同一个来源（CI 用 -PversionName 覆盖）
 val appVersionName = providers.gradleProperty("versionName").orNull
-    ?.takeIf { it.isNotBlank() } ?: "1.0.0"
+    ?.takeIf { it.isNotBlank() } ?: localVersionName()
 
 android {
     namespace = "com.cc.libackupnext"
@@ -56,8 +110,9 @@ android {
         applicationId = "com.cc.libackupnext"
         minSdk = 31
         targetSdk = 37
-        // CI 用 -PversionName / -PversionCode 覆盖；本地不传就是 1 / 1.0
-        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 1
+        // CI 用 -PversionName / -PversionCode 覆盖；本地从最新的 v0.1.* tag 推导
+        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull()
+            ?: localVersionCode()
         versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -255,7 +310,8 @@ val downloadRcloneModule = tasks.register<Exec>("downloadRcloneModule") {
 
     workingDir = nativeDir.asFile
     inputs.file(nativeDir.file("go.mod"))
-    outputs.dir(rcloneCacheDir)
+    // 不要声明 outputs.dir(rcloneCacheDir)：CI 的 Go 缓存命中时目录存在但可能不完整，
+    // Gradle 会误判 up-to-date 跳过下载，导致补丁副本缺少 go.mod。
     environment("GOTOOLCHAIN", "auto")
     environment(
         "GOPROXY",
@@ -283,6 +339,9 @@ val prepareRcloneSrc = tasks.register<Sync>("prepareRcloneSrc") {
     from(rclonePatchSrc) { into("backend/smb") }
     into(rclonePatchedSrc)
 
+    // 把 module cache 里的 go.mod 当作输入：缓存不完整时 Gradle 会重跑下载，
+    // 而不是拿一个空目录去 Sync（上游 83131c4 / bc56b39 的冷缓存修复）。
+    inputs.file(File(rcloneCacheDir, "go.mod"))
     dependsOn(downloadRcloneModule)
 }
 
