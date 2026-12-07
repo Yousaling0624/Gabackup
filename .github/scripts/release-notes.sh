@@ -98,7 +98,7 @@ strip_prefix() {
   echo "- \`Gabackup-${version}.apk\`（arm64-v8a）"
   echo "- 校验：\`Gabackup-${version}.apk.sha256\`"
   if [ "$signed" = "release" ]; then
-    echo "- 正式签名，可直接覆盖安装旧版本。"
+    echo "- 使用仓库配置的签名密钥，签名与旧版本一致，可直接覆盖安装。"
   else
     echo "- 仓库未配置签名 secrets，本次 APK 使用 debug 签名：可以安装，但不能覆盖正式签名的旧版本，需要先卸载。"
   fi

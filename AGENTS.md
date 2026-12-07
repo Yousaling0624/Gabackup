@@ -34,8 +34,8 @@
 ## 3. 版本与发布（重要）
 
 - **不要手动升版本号、打 tag、发 Release。**
-- `.github/workflows/release.yml` 在每次 push `master` 命中 `app/**`、Gradle、
-  `scripts/**` 或工作流/脚本路径时：
+- `.github/workflows/release.yml` 在每次 push `master` 命中 `app/**`、`hidden-api/**`、
+  Gradle、`scripts/**` 或工作流/脚本路径时：
   1. 生成 `versionName = 0.1.<GITHUB_RUN_NUMBER>`、`versionCode = 1000000 + GITHUB_RUN_NUMBER`；
   2. 跑单元测试、`assembleRelease`，用 GitHub Secrets 里的 keystore 签名（没有则回退 debug 签名）；
   3. 上传 `Gabackup-<version>.apk` + `.sha256`；
