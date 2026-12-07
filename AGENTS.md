@@ -46,6 +46,8 @@
 - PR 只跑 `.github/workflows/ci.yml`（单元测试 + debug APK），不发版。
 - 签名密钥只放在 GitHub Secrets：`KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、
   `KEY_PASSWORD`。仓库里绝不能出现 keystore / 密码。
+- **已用于发版的签名密钥不得更换。** 当前 Secrets 里的 keystore 与历史版本（v1.7.2 及之后）
+  证书一致；更换 keystore 会让所有老用户无法覆盖安装，必须同时提供迁移方案（先卸载或数据迁移）。
 
 ## 4. Commit message 规范
 

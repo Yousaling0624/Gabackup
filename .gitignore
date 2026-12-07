@@ -19,6 +19,7 @@ local.properties
 
 # AI 工作目录（会话记忆 / 截图，不进版本库）
 /.workbuddy-ai/
+/attachments/
 
 # IDE 个人配置
 /.idea/
